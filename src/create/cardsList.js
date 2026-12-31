@@ -48,6 +48,10 @@ export function wireCardsListHandlers(rootEl, state, { save, render, blankCard }
       const card = state.cards.find(x => x.id === id);
       if (!card) return;
 
+      if (card[field] !== e.target.value) {
+        Object.assign(card, {stage: 1, stage3Mastered: false, lastSeenAt: null});
+        state.largeDeckBacklog = undefined;
+      }
       card[field] = e.target.value;
       save();
       // No re-render here (prevents focus loss) — update the Start Studying button state only
@@ -125,6 +129,7 @@ export function wireCardsListHandlers(rootEl, state, { save, render, blankCard }
 
       if (!confirm("Delete this card?")) return;
 
+      state.largeDeckBacklog = undefined;
       state.cards = state.cards.filter(x => x.id !== id);
       if (state.cards.length === 0) state.cards.push(blankCard());
 

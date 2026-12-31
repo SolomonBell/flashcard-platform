@@ -7,14 +7,6 @@ export function renderFeedback(appEl, state, { correct, current, userAnswer }, d
   const safeCorrect = escapeHtml(current.back ?? "");
   const safeUser = escapeHtml(userAnswer ?? "");
 
-  function resetStudyProgress() {
-    state.cards = (state.cards || []).map((c) => ({
-      ...c,
-      stage: 1,
-      stage3Mastered: false,
-    }));
-  }
-
   appEl.innerHTML = `
     <section class="card">
       ${progress}
@@ -57,7 +49,6 @@ export function renderFeedback(appEl, state, { correct, current, userAnswer }, d
 
   appEl.querySelector("#nextBtn").addEventListener("click", () => deps.next());
   appEl.querySelector("#backToDecks").addEventListener("click", () => {
-    resetStudyProgress();
     deps.setScreen("decks");
     deps.save();
     deps.renderAll();

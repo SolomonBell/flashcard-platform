@@ -29,7 +29,7 @@ export async function initAuth() {
     _currentUser = buildUser(session.user, profile);
   }
 
-  sb.auth.onAuthStateChange(async (event, session) => {
+  sb.auth.onAuthStateChange((event, session) => {
     if (event === "PASSWORD_RECOVERY") {
       // User arrived via a password-reset email link.
       // Hold in recovery mode — do not set _currentUser — until they
@@ -39,8 +39,14 @@ export async function initAuth() {
       return;
     }
     if (session?.user) {
-      const profile = await _ensureAndFetchProfile(sb, session.user);
-      _currentUser = buildUser(session.user, profile);
+      if (_pendingPasswordReset || _currentUser?.id === session.user.id) return;
+      // Defer SDK calls until Supabase releases its auth lock.
+      setTimeout(async () => {
+        const profile = await _ensureAndFetchProfile(sb, session.user);
+        const {data} = await sb.auth.getSession();
+        if (!_pendingPasswordReset && data.session?.user.id === session.user.id)
+          _currentUser = buildUser(session.user, profile);
+      }, 0);
     } else {
       _currentUser = null;
     }

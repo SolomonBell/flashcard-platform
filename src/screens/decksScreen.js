@@ -9,7 +9,14 @@ export function renderDecksScreen(appEl, { renderAll, save, state, currentUserId
   let _docCloseMenu = null;
 
   async function render() {
-    const decks = await listDecks(currentUserId);
+    let decks;
+    try {
+      decks = await listDecks(currentUserId);
+    } catch {
+      appEl.innerHTML = '<section class="card">Could not load decks. <button>Retry</button></section>';
+      appEl.querySelector("button").onclick = render;
+      return;
+    }
 
     appEl.innerHTML = `
       <section class="card" style="max-width:520px; margin:0 auto;">
@@ -366,8 +373,16 @@ export function renderDecksScreen(appEl, { renderAll, save, state, currentUserId
   }
 
   async function openDeck(deckId, preloadedCards = null) {
-    await setActiveDeckId(currentUserId, deckId);
-    const deck = await getDeck(currentUserId, deckId);
+    let deck;
+    try {
+      deck = await getDeck(currentUserId, deckId);
+      if (!deck) throw Error("Deck unavailable");
+      await setActiveDeckId(currentUserId, deckId);
+    } catch {
+      alert("Could not open the deck. Please try again.");
+      return;
+    }
+    state.largeDeckBacklog = deck.largeDeckBacklog ?? undefined;
     state.screen = "create";
     state.deckId = deckId;
     state.deckTitle = deck?.title || "My Deck";

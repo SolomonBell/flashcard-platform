@@ -23,6 +23,7 @@ function setSyncStatus(type, message) {
     wrap = document.createElement("div");
     wrap.id = "syncStatusContainer";
     wrap.className = "sync-status-wrap";
+    header.appendChild(wrap);
   }
   if (savedHideTimeout) {
     clearTimeout(savedHideTimeout);
@@ -65,15 +66,28 @@ function setScreen(screen) {
   state.screen = screen;
 }
 
-async function save() {
-  if (!state || !currentUserId) return;
+// Serialize writes and skip superseded snapshots for the same deck.
+let pending = Promise.resolve();
+const latest = new Map();
+function save() {
+  if (!state || !currentUserId) return pending;
+  const user = currentUserId;
+  const key = JSON.stringify([user, state.deckId]);
   setSyncStatus("saving");
-  try {
-    await saveStateForUser(currentUserId, state);
-    setSyncStatus("saved");
-  } catch (err) {
-    setSyncStatus("error", err?.message || "Save failed");
-  }
+  const snapshot = structuredClone(state);
+  latest.set(key, snapshot);
+  pending = pending.then(async () => {
+    if (latest.get(key) !== snapshot) return;
+    try {
+      await saveStateForUser(user, snapshot);
+      if (user === currentUserId) setSyncStatus("saved");
+    } catch (err) {
+      if (user === currentUserId) setSyncStatus("error", err?.message || "Save failed");
+    } finally {
+      if (latest.get(key) === snapshot) latest.delete(key);
+    }
+  });
+  return pending;
 }
 
 async function setStateAndRender(nextState) {
@@ -179,6 +193,7 @@ function renderNavigation(currentUser) {
   header.appendChild(row);
 }
 
+let sharedPending = Promise.resolve();
 let previousScreen = null;
 
 async function renderAll() {
@@ -242,6 +257,8 @@ async function renderAll() {
 
   if (state.screen === "decks") {
     const { renderDecksScreen } = await import("./screens/decksScreen.js");
+    await pending;
+    if (state?.screen !== "decks") return;
     renderDecksScreen(appEl, { renderAll, save, state, currentUserId });
   } else if (state.screen === "create") {
     renderCreateScreen(appEl, state, {
@@ -260,8 +277,13 @@ async function renderAll() {
     const { renderClassDetailScreen } = await import("./screens/classDetailScreen.js");
     await renderClassDetailScreen(appEl, { renderAll, state });
   } else if (state.screen === "sharedStudy") {
+    const deckId = state.sharedDeckId;
+    const stillOpen = () => currentUserId === currentUser.id && state?.screen === "sharedStudy" && state.sharedDeckId === deckId;
     import("./data/store/index.js").then(async ({ getSharedDeckById, getSharedDeckProgress, saveSharedDeckProgress, upsertCardAttemptStat }) => {
-      const sharedDeck = await getSharedDeckById(state.sharedDeckId);
+      await sharedPending;
+      if (!stillOpen()) return;
+      const sharedDeck = await getSharedDeckById(deckId);
+      if (!stillOpen()) return;
       if (!sharedDeck) {
         state.sharedDeckId = null;
         state.screen = "classes";
@@ -270,7 +292,8 @@ async function renderAll() {
         return;
       }
 
-      let progress = await getSharedDeckProgress(state.sharedDeckId, currentUser.id);
+      let progress = await getSharedDeckProgress(deckId, currentUser.id);
+      if (!stillOpen()) return;
       if (!progress) {
         const initialCards = sharedDeck.deckSnapshot.cards.map(c => ({
           ...c,
@@ -279,6 +302,7 @@ async function renderAll() {
           lastSeenAt: null,
         }));
         await saveSharedDeckProgress(state.sharedDeckId, currentUser.id, initialCards);
+        if (!stillOpen()) return;
         progress = { cards: initialCards };
       }
 
@@ -288,9 +312,13 @@ async function renderAll() {
         sharedDeckId: state.sharedDeckId,
       };
 
-      const sharedSave = async () => {
-        await saveSharedDeckProgress(state.sharedDeckId, currentUser.id, sharedState.cards);
-        updateStageSnapshot({ cards: sharedState.cards });
+      const sharedSave = () => {
+        const cards = structuredClone(sharedState.cards);
+        updateStageSnapshot({cards});
+        sharedPending = sharedPending.then(() =>
+          saveSharedDeckProgress(deckId, currentUser.id, cards)
+        ).catch(() => setSyncStatus("error", "Could not save study progress."));
+        return sharedPending;
       };
 
       const sharedSetScreen = (screen) => {
@@ -359,6 +387,10 @@ async function renderAll() {
           }
         },
       });
+    }).catch(() => {
+      if (!stillOpen()) return;
+      appEl.innerHTML = '<section class="card">Could not load study progress. <button>Retry</button></section>';
+      appEl.querySelector("button").onclick = renderAll;
     });
   } else if (state.screen === "study") {
     const studySave = () => {
@@ -385,4 +417,7 @@ async function renderAll() {
   await initAuth();
   await loadUserState();
   await renderAll();
-})();
+})().catch(() => {
+  appEl.innerHTML = '<section class="card">Could not load FirstStepStudy. Check your connection. <button>Retry</button></section>';
+  appEl.querySelector("button").onclick = () => location.reload();
+});

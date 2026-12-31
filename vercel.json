@@ -1,0 +1,4 @@
+{
+  "buildCommand": "npm test && node server/build.js",
+  "outputDirectory": "dist"
+}

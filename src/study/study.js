@@ -21,13 +21,14 @@ const LARGE_DECK_POOL_SIZE = 8;
  * eligible for Stage 1/2.  undefined = not initialized; [] = exhausted.
  */
 function initLargeDeckMode(state) {
-  if (state.cards.length <= LARGE_DECK_THRESHOLD) return;
-  if (state.largeDeckBacklog !== undefined) return;
+  if (state.cards.length <= LARGE_DECK_THRESHOLD) { state.largeDeckBacklog = undefined; return; }
+  if (Array.isArray(state.largeDeckBacklog) && (!state.largeDeckBacklog.length ||
+      state.cards.some(c => c.stage < 3 && !state.largeDeckBacklog.includes(c.id)))) return;
 
   // Cards that are genuinely unseen (stage 1, never shown) are backlog candidates.
   // Everything else — already progressing or already seen — counts as in the pool.
   const unseen = state.cards.filter(c => c.stage === 1 && !c.lastSeenAt);
-  const inPoolCount = state.cards.length - unseen.length;
+  const inPoolCount = state.cards.filter(c => c.stage < 3).length - unseen.length;
   const spotsAvailable = Math.max(0, LARGE_DECK_POOL_SIZE - inPoolCount);
 
   state.largeDeckBacklog = unseen.slice(spotsAvailable).map(c => c.id);
@@ -39,22 +40,16 @@ export function buildMCOptions(currentCard, allCards) {
     isCorrect: true
   };
 
-  const others = allCards
-    .filter(c => c.id !== currentCard.id)
-    .map(c => ({
-      text: escapeHtml(c.back),
-      isCorrect: false
-    }));
-
-  const wrongs = sampleN(others, Math.min(3, others.length));
-
-  while (wrongs.length < 3) {
-    wrongs.push({
-      text: "Add more cards for better choices.",
-      isCorrect: false
-    });
+  const normalize = text => text.trim().replace(/\s+/g, " ").toLowerCase();
+  const seen = new Set([normalize(currentCard.back)]);
+  const others = [];
+  for (const card of allCards) {
+    const key = normalize(card.back);
+    if (card.id === currentCard.id || !key || seen.has(key)) continue;
+    seen.add(key);
+    others.push({text: escapeHtml(card.back), isCorrect: false});
   }
-
+  const wrongs = sampleN(others, Math.min(3, others.length));
   return shuffle([correct, ...wrongs]);
 }
 
@@ -125,15 +120,9 @@ export function renderStudyScreen(appEl, state, deps) {
     deps.save();
   }
 
-  const safeCard = {
-    ...card,
-    front: escapeHtml(card.front),
-    back: escapeHtml(card.back),
-  };
-
-  if (safeCard.stage === 1) {
-    renderLearn(appEl, state, safeCard, deps);
+  if (card.stage === 1) {
+    renderLearn(appEl, state, card, deps);
   } else {
-    renderRecall(appEl, state, safeCard, deps);
+    renderRecall(appEl, state, card, deps);
   }
 }
