@@ -125,6 +125,10 @@ Every study session is tracked with card-level granularity.
 
 ### 6. Performance & Cost Optimizations
 
+Haiku 5.5 runs at low effort with thinking disabled. Grades have a 64-token output ceiling. The notes prompt requests up to 3–30 cards depending on text length, with a 232–1,744 token output ceiling. Notes are limited to 40,000 characters. Only extracted text is sent. No prompts or answers are logged by the application.
+
+For an opt-in paid integration test run `node server/smokeAI.js` with the server key. The test uses synthetic examples and no Supabase accounts. A production build runs this only when AI_SMOKE_COMMIT matches its full Git SHA. Disable that setting after the test to avoid repeat calls on redeployment.
+
 AI API calls are the primary cost driver. Several optimizations keep usage in check:
 
 - **Response caching:** Grading results for identical (card, answer) pairs are cached client-side. Re-submissions don't hit the API.
