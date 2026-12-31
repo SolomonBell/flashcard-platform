@@ -95,3 +95,35 @@ test('family domain and individual exceptions apply to both AI routes', async()=
     if(expected===403) assert.ok(calls.every(url=>url.endsWith('/auth/v1/user')));
   }
 });
+test('short grade and PDF requests use bounded outputs without extra fields',async()=>{
+  const requests=[];
+  user.id='budget-test';
+  const mock=global.fetch;
+  global.fetch=async(url,opts)=>{
+    if (url.endsWith('/messages')) requests.push(JSON.parse(opts.body));
+    return mock(url,opts);
+  };
+  await request(grade,{...body,history:'never sent'});
+  answer={cards:[{front:'Q',back:'A'}]};
+  for (const text of ['short notes','a'.repeat(40000)]) {
+    assert.equal((await request(generate,{text})).code,200);
+  }
+  assert.deepEqual(requests.map(x=>x.max_tokens),[64,232,1744]);
+  for (const x of requests) {
+    assert.equal(x.thinking.type,'disabled');
+    assert.equal(x.output_config.effort,'low');
+    assert.equal(x.messages.length,1);
+    assert.ok(!JSON.stringify(x).includes('never sent'));
+  }
+});
+test('truncated grades fail without retry or incorrect mark',async()=>{
+  const mock=global.fetch;
+  let sent=0;
+  global.fetch=async(url,opts)=>{
+    if (!url.endsWith('/messages')) return mock(url,opts);
+    sent++;
+    return Response.json({stop_reason:'max_tokens',content:[]});
+  };
+  assert.equal((await request()).code,502);
+  assert.equal(sent,1);
+});
