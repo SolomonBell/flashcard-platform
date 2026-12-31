@@ -2,7 +2,7 @@
 
 A full-stack flashcard study platform built for individual learners and classrooms. Combines spaced repetition, AI-assisted grading, PDF import, and classroom management into a single cohesive learning tool.
 
-**Live:** [firststepstudy.vercel.app](https://firststepstudy.com) &nbsp;|&nbsp; **Backend:** Railway
+**Live:** [firststepstudy.com](https://firststepstudy.com) &nbsp;|&nbsp; **Backend:** Vercel Functions
 
 ---
 
@@ -43,7 +43,7 @@ It also extends flashcard studying to classrooms: teachers can create classes, s
 | Auth | Supabase Auth (email/password + Google OAuth) |
 | AI | Anthropic Claude API |
 | Frontend Deploy | Vercel |
-| Backend Deploy | Railway |
+| Backend Deploy | Vercel Functions |
 
 No bundler. No frontend framework. The entire client is plain ES modules served statically — keeping the stack minimal and load times fast.
 
@@ -72,12 +72,7 @@ Open-ended flashcard answers are graded by Claude via a secure proxy server. The
 - **Exact match** — used for cards where precise wording matters (dates, definitions, formulas)
 - **Concept match** — used for open-ended answers; the AI evaluates whether the core idea is correct regardless of phrasing
 
-**Proxy Architecture:** The frontend never touches the Anthropic API directly. All AI requests flow through a Node.js proxy server deployed on Railway, which:
-- Injects the API key server-side
-- Enforces per-request rate limits
-- Validates and sanitizes payloads before forwarding
-
-**Tagged response format:** Early versions parsed AI responses as JSON, which failed unpredictably when the model inserted commentary or formatting. The system was rewritten to use a tagged format (`<grade>correct</grade><explanation>...</explanation>`), which is far more robust to extraction and eliminates a class of runtime errors entirely.
+The browser sends a Supabase session token to the same-origin Vercel Function. The function verifies the user and checks the confirmed email against the server allowlist. A failed request or invalid grade leaves progress unchanged.
 
 ---
 
@@ -88,7 +83,7 @@ Users can upload a PDF and automatically generate a flashcard deck from it.
 **Pipeline:**
 1. PDF is parsed client-side using a JavaScript PDF library — no file upload to a server
 2. Raw extracted text is cleaned with heuristics: page numbers, running headers, short orphaned lines, and repeated footers are stripped
-3. Cleaned text is chunked and sent to the AI proxy, which returns structured flashcard pairs
+3. Cleaned text (up to 40,000 characters) is sent to the AI proxy, which returns structured flashcard pairs
 4. Cards are inserted directly into the user's deck
 
 Keeping PDF parsing client-side avoids upload latency, eliminates a storage concern, and keeps the backend stateless.
@@ -133,7 +128,7 @@ Every study session is tracked with card-level granularity.
 AI API calls are the primary cost driver. Several optimizations keep usage in check:
 
 - **Response caching:** Grading results for identical (card, answer) pairs are cached client-side. Re-submissions don't hit the API.
-- **Input normalization:** Answers are lowercased and whitespace-collapsed before cache lookup, improving hit rates without compromising correctness.
+- **Input normalization:** Whitespace is collapsed before cache lookup, improving hit rates without compromising correctness.
 - **Eliminated retry loops:** Early versions retried failed AI calls automatically, which multiplied costs during outages. Failures now surface immediately to the user rather than retrying silently.
 - **Exact-match short-circuit:** If the user's answer matches the expected answer exactly (post-normalization), the AI is never called. Grading is instant and free.
 
@@ -141,108 +136,19 @@ AI API calls are the primary cost driver. Several optimizations keep usage in ch
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────┐
-│              Browser (Client)           │
-│  Vanilla JS ES Modules — no bundler     │
-└──────────┬──────────────────┬───────────┘
-           │                  │
-    AI requests          All data ops
-           │                  │
-           ▼                  ▼
-┌──────────────────┐  ┌───────────────────┐
-│  Node.js Proxy   │  │     Supabase      │
-│  (Railway)       │  │  PostgreSQL + RLS │
-│                  │  │  + Auth           │
-│  - Injects API   │  │                   │
-│    key           │  │  - Decks          │
-│  - Rate limits   │  │  - Classes        │
-│  - Sanitizes     │  │  - Analytics      │
-│    payloads      │  │  - User profiles  │
-└──────────┬───────┘  └───────────────────┘
-           │
-           ▼
-┌──────────────────┐
-│  Anthropic API   │
-│  (Claude)        │
-└──────────────────┘
-```
-
-**State abstraction:** The data layer uses a store interface (`src/data/store/index.js`) that routes all calls to Supabase. The interface was originally designed to support both localStorage and Supabase behind the same API, which made the migration from local-only to cloud storage incremental and low-risk.
-
----
+The original static frontend uses Supabase Auth and Postgres. Vercel serves the frontend, /api/grade and /api/generate-deck. PDF text extraction runs in the browser.
 
 ## Security
 
-**API key isolation:** The Anthropic API key exists only on the Railway proxy server. The frontend has no credentials for the AI API — it sends requests to the proxy, which authenticates them server-side.
-
-**Supabase Row Level Security:** Every table in the database has RLS policies enforced at the database layer. Users can only read and write their own records regardless of what the client sends. Teachers can only access classes and shared decks they own.
-
-**Auth-based data isolation:** All queries are scoped to the authenticated user's ID. Supabase Auth tokens are validated on every request — there is no client-side trust.
-
-**Email-scoped enrollment:** Student enrollment uses email addresses as identifiers. Students must register with the same email their teacher entered, preventing unauthorized class access.
-
----
+The desktop beta gate is a welcome screen. It provides no security. Keep privileged credentials out of the frontend. AI access requires a confirmed Supabase email matching an address or exact domain in AI_ALLOWED_EMAILS. Per-instance limits reduce bursts but cannot guarantee a global spending cap.
 
 ## Running Locally
 
-### Prerequisites
+Use Node 22 or 24. Run `npm test` for offline tests with fake API responses. Use `vercel dev` to run the website and functions together. The included public Supabase settings point at the original project. Use a test project in src/config.js before testing writes against test data. This package does not include a database backup or schema.
 
-- Node.js 18+
-- A Supabase project (free tier works)
-- An Anthropic API key
-
-### Frontend
-
-```bash
-# Clone the repo
-git clone https://github.com/your-username/flashcard-platform.git
-cd flashcard-platform
-
-# Install a simple static server
-npm install
-
-# Create config (gitignored)
-cp src/config.example.js src/config.js
-# Fill in your supabaseUrl, supabaseAnonKey, aiProxyUrl, and ANTHROPIC_API_KEY
-
-# Serve the frontend
-npx http-server . -p 8080
-```
-
-### Backend (AI Proxy)
-
-```bash
-cd proxy  # or wherever your proxy server lives
-npm install
-
-# Set environment variables
-export ANTHROPIC_API_KEY=your_key_here
-export ALLOWED_ORIGIN=http://localhost:8080
-
-node server.js
-```
-
-### Environment Variables
-
-| Variable | Where | Description |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | Proxy server | Anthropic API key |
-| `ALLOWED_ORIGIN` | Proxy server | CORS origin whitelist |
-| `supabaseUrl` | `src/config.js` | Supabase project URL |
-| `supabaseAnonKey` | `src/config.js` | Supabase anon key |
-| `aiProxyUrl` | `src/config.js` | URL of the proxy server |
-
-### Supabase Setup
-
-Run the SQL schema files in your Supabase SQL editor to create the required tables and RLS policies. Schema files are in `/supabase/`.
-
----
+Set ANTHROPIC_API_KEY and AI_ALLOWED_EMAILS (comma-separated addresses and exact domains, e.g. `@family.example,guest@example.org`. Subdomains require their own entry) in the server environment for AI features. ANTHROPIC_MODEL is optional. Do not commit secrets. With a key available in the shell, `npm run check:ai` requests only model metadata. It does not check credit balance or send a message. Vercel runs the tests and copies the static site to dist. Production builds also require the allowlist and a successful model metadata lookup. Preview builds skip the live lookup.
 
 ## Challenges & Learnings
-
-**Unreliable AI JSON parsing → tagged format**
-The initial design had the AI return JSON for grading results. Under load, the model occasionally wrapped responses in markdown fences or added a preamble sentence, breaking `JSON.parse()`. Switching to a tagged format (`<grade>...</grade>`) made extraction trivial with a regex and eliminated an entire category of runtime failures.
 
 **Cost control without degrading UX**
 Open-ended grading via API is expensive at scale. The solution wasn't to remove AI grading but to be precise about when it runs: exact-match short-circuiting, client-side caching, and eliminating silent retries collectively cut API calls significantly without touching the user-facing experience.

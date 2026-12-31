@@ -31,15 +31,6 @@ export function renderRecall(appEl, state, current, deps) {
     }
   }
 
-  function resetStudyProgress() {
-    state.cards = (state.cards || []).map((c) => ({
-      ...c,
-      stage: 1,
-      stage3Mastered: false,
-    }));
-    state.largeDeckBacklog = undefined; // force re-init on next session
-  }
-
   function render() {
     const frontHtml = escapeHtml(current.front ?? "");
 
@@ -155,7 +146,6 @@ export function renderRecall(appEl, state, current, deps) {
     }
 
     appEl.querySelector("#backToDecks").addEventListener("click", () => {
-      resetStudyProgress();
       deps.setScreen("decks");
       deps.save();
       deps.renderAll();
@@ -182,12 +172,21 @@ export function renderRecall(appEl, state, current, deps) {
         const _mode = c.gradingMode ?? (c.longAnswer ? "concept" : "exact");
         if (_mode === "concept") {
           // Use AI grader for concept match cards
-          const graderResult = await gradeLongAnswer({
-            promptFront: current.front,
-            expectedAnswer: correctAnswer,
-            userAnswer: userAnswer,
-            cardStage: c.stage,
-          });
+          let graderResult;
+          try {
+            graderResult = await gradeLongAnswer({
+              promptFront: current.front,
+              expectedAnswer: correctAnswer,
+              userAnswer: userAnswer,
+              cardStage: c.stage,
+            });
+          } catch (err) {
+            if (!submitBtn.isConnected) return;
+            submitBtn.disabled = false;
+            alert((err.message || "Grading unavailable.") + " Your progress is unchanged.");
+            return;
+          }
+          if (!submitBtn.isConnected) return;
           isCorrect = graderResult.correct;
           aiFeedback = graderResult.feedback;
         } else {

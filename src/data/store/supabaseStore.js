@@ -152,15 +152,16 @@ export const supabaseStore = {
       .select("id, title, created_at, updated_at")
       .eq("id", deckId)
       .eq("user_id", userId)
-      .single();
+      .maybeSingle();
+    if (deckErr) throw deckErr;
+    if (!deckRow) return null;
 
-    if (deckErr || !deckRow) return null;
-
-    const { data: dataRow } = await sb
+    const { data: dataRow, error: readError } = await sb
       .from("deck_data")
       .select("cards, last_shown_card_id, large_deck_backlog")
       .eq("deck_id", deckId)
       .single();
+    if (readError || !Array.isArray(dataRow?.cards)) throw Error("Could not read saved cards.");
 
     return {
       ...mapDeck(deckRow),
@@ -267,11 +268,12 @@ export const supabaseStore = {
 
     if (origErr || !origRow) return null;
 
-    const { data: origData } = await sb
+    const { data: origData, error: readError } = await sb
       .from("deck_data")
       .select("cards")
       .eq("deck_id", deckId)
       .single();
+    if (readError || !Array.isArray(origData?.cards)) throw Error("Could not read saved cards.");
 
     const newId = newDeckId();
     const newTitle = `${origRow.title || "Deck"} Copy`;
@@ -330,11 +332,12 @@ export const supabaseStore = {
    */
   getActiveDeckId: async (userId) => {
     const sb = await getSupabaseClient();
-    const { data } = await sb
+    const { data, error } = await sb
       .from("user_active_deck")
       .select("deck_id")
       .eq("user_id", userId)
-      .single();
+      .maybeSingle();
+    if (error) throw error;
 
     return data?.deck_id ?? null;
   },
@@ -788,12 +791,14 @@ export const supabaseStore = {
    */
   getSharedDeckProgress: async (sharedDeckId, studentId) => {
     const sb = await getSupabaseClient();
-    const { data } = await sb
+    const { data, error } = await sb
       .from("shared_deck_progress")
       .select("*")
       .eq("shared_deck_id", sharedDeckId)
       .eq("student_id", studentId)
-      .single();
+      .maybeSingle();
+    if (error) throw error;
+    if (data && !Array.isArray(data.cards)) throw Error("Invalid saved progress.");
     if (!data) return null;
     return {
       sharedDeckId: data.shared_deck_id,

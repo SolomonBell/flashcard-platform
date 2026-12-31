@@ -60,16 +60,6 @@ export function renderLearn(appEl, state, current, deps) {
     }
   }
 
-  function resetStudyProgress() {
-    // Reset all progress so Create edits always start fresh
-    state.cards = (state.cards || []).map((c) => ({
-      ...c,
-      stage: 1,
-      stage3Mastered: false,
-    }));
-    state.largeDeckBacklog = undefined; // force re-init on next session
-  }
-
   function advance() {
     cleanupKeyHandler();
     deps.renderAll();
@@ -78,7 +68,6 @@ export function renderLearn(appEl, state, current, deps) {
   // --- Navigation
   appEl.querySelector("#backToDecks").addEventListener("click", () => {
     cleanupKeyHandler();
-    resetStudyProgress();
     deps.setScreen("decks");
     deps.save();
     deps.renderAll();

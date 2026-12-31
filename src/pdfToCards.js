@@ -1,4 +1,4 @@
-import { config } from "./config.js";
+import { requestAI } from "./aiRequest.js";
 
 const PDFJS_CDN = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
 const PDFJS_WORKER_CDN = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
@@ -113,20 +113,7 @@ function cleanPdfText(rawText) {
 
 export async function generateCardsFromText(text) {
   const cleaned     = cleanPdfText(text);
-  const proxyUrl    = config?.aiProxyUrl  || "http://localhost:3001";
-  const proxySecret = config?.proxySecret || "";
-  const res = await fetch(`${proxyUrl}/generate-deck`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(proxySecret ? { "X-Proxy-Secret": proxySecret } : {}),
-    },
-    body: JSON.stringify({ text: cleaned }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Server error ${res.status}`);
-  }
-  const data = await res.json();
-  return data.cards || [];
+  const data = await requestAI("generate-deck", {text: cleaned});
+  if (!Array.isArray(data.cards) || !data.cards.length) throw Error("No cards generated.");
+  return data.cards;
 }

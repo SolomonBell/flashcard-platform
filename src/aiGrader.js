@@ -1,61 +1,16 @@
-import { config } from "./config.js";
-const PROXY_URL     = `${config?.aiProxyUrl    || "http://localhost:3001"}/grade`;
-const PROXY_SECRET  =  config?.proxySecret     || "";
+import { requestAI } from './aiRequest.js';
+import { getCurrentUser } from './authStore.js';
 
-// ── Grading cache ─────────────────────────────────────────────────────────────
-// In-memory, session-scoped. Identical inputs (same card + same answer) reuse
-// the cached result instead of calling the proxy again. Only successful
-// responses are cached; errors always retry.
-const _gradeCache = new Map();
-
-function _cacheKey(promptFront, expectedAnswer, userAnswer) {
-  const norm = (s) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-  return `${norm(promptFront)}||${norm(expectedAnswer)}||${norm(userAnswer)}`;
-}
-
-const ERROR_RESULT = {
-  correct: false,
-  score: 0,
-  missingPoints: [],
-  incorrectClaims: [],
-  feedback: "AI grading unavailable. Please check your internet connection.",
-};
-
-/**
- * Grades a long-answer card by calling the local proxy server,
- * which forwards the request to the Anthropic Claude API.
- *
- * @param {{ promptFront: string, expectedAnswer: string, userAnswer: string, cardStage: number }}
- * @returns {Promise<{ correct: boolean, score: number, missingPoints: string[], incorrectClaims: string[], feedback: string }>}
- */
-export async function gradeLongAnswer({ promptFront, expectedAnswer, userAnswer }) {
-  if (!expectedAnswer?.trim() || !userAnswer?.trim()) {
-    return { ...ERROR_RESULT, feedback: "Please provide an answer." };
-  }
-
-  const key = _cacheKey(promptFront, expectedAnswer, userAnswer);
-  if (_gradeCache.has(key)) return _gradeCache.get(key);
-
-  try {
-    const response = await fetch(PROXY_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(PROXY_SECRET ? { "X-Proxy-Secret": PROXY_SECRET } : {}),
-      },
-      body: JSON.stringify({ promptFront, expectedAnswer, userAnswer }),
-    });
-
-    if (!response.ok) {
-      console.error("Proxy error:", response.status, await response.text());
-      return ERROR_RESULT;
-    }
-
-    const result = await response.json();
-    _gradeCache.set(key, result);
-    return result;
-  } catch (err) {
-    console.error("gradeLongAnswer error:", err);
-    return ERROR_RESULT;
-  }
+const cache = new Map();
+export async function gradeLongAnswer({promptFront,expectedAnswer,userAnswer}) {
+  const fields = [promptFront,expectedAnswer,userAnswer].map(s => s.trim().replace(/\s+/g,' '));
+  if (!fields[1] || !fields[2]) throw Error('Please provide an answer.');
+  if (fields[1] === fields[2]) return {correct:true, feedback:''};
+  const key = JSON.stringify([getCurrentUser()?.id,...fields]);
+  if (cache.has(key)) return cache.get(key);
+  const result = await requestAI('grade',{promptFront,expectedAnswer,userAnswer});
+  if (typeof result.correct !== 'boolean') throw Error('AI did not return a valid grade.');
+  if (cache.size >= 128) cache.delete(cache.keys().next().value);
+  cache.set(key,result);
+  return result;
 }
